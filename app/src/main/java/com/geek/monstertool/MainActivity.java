@@ -151,7 +151,7 @@ public void setContentView(View view) {
         root.addView(title);
 
         TextView version = new TextView(this);
-        version.setText("SECURE ARCHITECTURE  v1.0");
+        version.setText("SECURE ARCHITECTURE  v1.1.0");
         version.setTextColor(COLOR_TEXT_SUB);
         version.setTypeface(Typeface.MONOSPACE);
         version.setTextSize(12);
