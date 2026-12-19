@@ -1,5 +1,9 @@
 package com.geek.monstertool;
 
+import android.content.SharedPreferences;
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.graphics.Path;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.app.ProgressDialog;
@@ -92,10 +96,36 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        SharedPreferences prefs = getSharedPreferences("prefs", MODE_PRIVATE);
+COLOR_ACCENT_PRIMARY = prefs.getInt("theme_color", Color.parseColor("#3B82F6"));
+getWindow().getDecorView().setBackgroundColor(COLOR_BG);
+getWindow().getDecorView().setFitsSystemWindows(true);
+        getWindow().getDecorView().setBackgroundColor(COLOR_BG);
         isLibsLoaded = loadLibraries();
         showHomeScreen();
-    }
+    }private boolean navBack = false;
+private boolean isFirstPage = true;
 
+
+@Override
+public void setContentView(View view) {
+    if (view != null && !isFirstPage) {
+        float offset = navBack ? -dp(60) : dp(60);
+        view.setAlpha(0f);
+        view.setTranslationX(offset);
+        super.setContentView(view);
+        view.post(() -> view.animate()
+                .alpha(1f)
+                .translationX(0f)
+                .setDuration(200)
+                .setInterpolator(new android.view.animation.DecelerateInterpolator())
+                .start());
+    } else {
+        super.setContentView(view);
+    }
+    isFirstPage = false;
+    navBack = false;
+}
     private void showHomeScreen() {
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
@@ -167,6 +197,7 @@ public class MainActivity extends Activity {
             else if (COLOR_ACCENT_PRIMARY == COLOR_ACCENT_PURPLE) COLOR_ACCENT_PRIMARY = COLOR_ACCENT_GREEN;
             else if (COLOR_ACCENT_PRIMARY == COLOR_ACCENT_GREEN) COLOR_ACCENT_PRIMARY = COLOR_ACCENT_ORANGE;
             else COLOR_ACCENT_PRIMARY = Color.parseColor("#3B82F6");
+            getSharedPreferences("prefs", MODE_PRIVATE).edit().putInt("theme_color", COLOR_ACCENT_PRIMARY).apply();
             showSettingsScreen();
         });
 
@@ -923,14 +954,23 @@ public class MainActivity extends Activity {
     }
 
     private byte[] readAllBytes(Uri uri) throws Exception {
-        InputStream is = getContentResolver().openInputStream(uri);
-        ByteArrayOutputStream buffer = new ByteArrayOutputStream();
-        int nRead;
-        byte[] chunk = new byte[8192];
-        while ((nRead = is.read(chunk, 0, chunk.length)) != -1) buffer.write(chunk, 0, nRead);
-        is.close();
-        return buffer.toByteArray();
+    final long MAX_BYTES = 32L * 1024 * 1024;
+    InputStream is = getContentResolver().openInputStream(uri);
+    ByteArrayOutputStream buffer = new ByteArrayOutputStream();
+    int nRead;
+    byte[] chunk = new byte[8192];
+    long total = 0;
+    while ((nRead = is.read(chunk, 0, chunk.length)) != -1) {
+        total += nRead;
+        if (total > MAX_BYTES) {
+            is.close();
+            throw new Exception("文件过大(>32MB)");
+        }
+        buffer.write(chunk, 0, nRead);
     }
+    is.close();
+    return buffer.toByteArray();
+}
 
     private void applyImageFilter(String type, ImageView iv) {
         if (displayBitmap == null || originalBitmap == null) {
@@ -965,19 +1005,41 @@ public class MainActivity extends Activity {
     }
 
     private void playFilteredAudio() {
-        new Thread(() -> {
+    new Thread(() -> {
+        AudioTrack track = null;
+        try {
             int sampleRate = 44100;
             short[] audioData = new short[sampleRate];
-            for (int i = 0; i < audioData.length; i++) audioData[i] = (short) ((Math.random() * 2 - 1) * 32767);
+            for (int i = 0; i < audioData.length; i++) {
+                audioData[i] = (short) ((Math.random() * 2 - 1) * 32767);
+            }
             filterAudio(audioData, sampleRate);
-            AudioTrack track = new AudioTrack.Builder()
-                    .setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build())
-                    .setAudioFormat(new AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT).setSampleRate(sampleRate).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
-                    .setTransferMode(AudioTrack.MODE_STATIC).setBufferSizeInBytes(audioData.length * 2).build();
+
+            track = new AudioTrack.Builder()
+                    .setAudioAttributes(new AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_MEDIA)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build())
+                    .setAudioFormat(new AudioFormat.Builder()
+                            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                            .setSampleRate(sampleRate)
+                            .setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
+                    .setTransferMode(AudioTrack.MODE_STATIC)
+                    .setBufferSizeInBytes(audioData.length * 2).build();
             track.write(audioData, 0, audioData.length);
             track.play();
-        }).start();
-    }
+
+            final AudioTrack finalTrack = track;
+            new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(() -> {
+                try { finalTrack.stop(); } catch (Exception ignored) {}
+                try { finalTrack.release(); } catch (Exception ignored) {}
+            }, 1300);
+        } catch (Throwable e) {
+            if (track != null) {
+                try { track.release(); } catch (Exception ignored) {}
+            }
+        }
+    }).start();
+}
 
     private boolean loadLibraries() {
         String[] libs = {
@@ -1087,22 +1149,56 @@ public class MainActivity extends Activity {
         tv.setTypeface(Typeface.SANS_SERIF, Typeface.BOLD);
         tv.setPadding(dp(8), dp(26), 0, dp(8));
         root.addView(tv);
-    }
+    }private View createBackButton(final String titleText) {
+    View v = new View(this) {
+        @Override
+        protected void onDraw(Canvas canvas) {
+            super.onDraw(canvas);
+            float w = getWidth(), h = getHeight();
+            float cx = w / 2f, cy = h / 2f;
+            float s = Math.min(w, h);
 
+            float left = cx - s * 0.24f;
+            float right = cx + s * 0.24f;
+            float wingX = left + s * 0.20f;
+            float wingY = s * 0.24f;
+            float halfH = s * 0.08f;
+
+            Path path = new Path();
+            path.moveTo(left, cy);
+            path.lineTo(wingX, cy - wingY);
+            path.lineTo(wingX, cy - halfH);
+            path.lineTo(right, cy - halfH);
+            path.lineTo(right, cy + halfH);
+            path.lineTo(wingX, cy + halfH);
+            path.lineTo(wingX, cy + wingY);
+            path.close();
+
+            Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+            p.setColor(COLOR_TEXT_MAIN);
+            p.setStyle(Paint.Style.FILL);
+            p.setStrokeWidth(dp(2));
+            p.setStrokeJoin(Paint.Join.ROUND);
+            p.setStrokeCap(Paint.Cap.ROUND);
+            canvas.drawPath(path, p);
+        }
+    };
+    v.setClickable(true);
+    v.setOnClickListener(view -> {
+        navBack = true;
+        if ("功能中心".equals(titleText) || "设置".equals(titleText)) showHomeScreen();
+        else showDashboard();
+    });
+    return v;
+}
     private void addTopNav(LinearLayout root, String titleText) {
         LinearLayout nav = new LinearLayout(this);
         nav.setGravity(Gravity.CENTER_VERTICAL);
-        Button btnBack = new Button(this);
-        btnBack.setText("＜");
-        btnBack.setTextColor(COLOR_TEXT_MAIN);
-        btnBack.setTextSize(20);
-        btnBack.setBackgroundColor(Color.TRANSPARENT);
-        btnBack.setPadding(0, 0, dp(12), 0);
-        btnBack.setOnClickListener(v -> {
-            if ("功能中心".equals(titleText) || "设置".equals(titleText)) showHomeScreen();
-            else showDashboard();
-        });
-        nav.addView(btnBack);
+        View btnBack = createBackButton(titleText);
+LinearLayout.LayoutParams backLp = new LinearLayout.LayoutParams(dp(42), dp(42));
+backLp.setMargins(0, 0, dp(8), 0);
+btnBack.setLayoutParams(backLp);
+nav.addView(btnBack);
 
         TextView title = new TextView(this);
         title.setText(titleText);
